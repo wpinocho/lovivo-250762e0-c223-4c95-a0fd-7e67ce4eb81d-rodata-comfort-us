@@ -28,6 +28,7 @@ const TermsAndConditions = lazy(() => import('./pages/TermsAndConditions'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const PendingPayment = lazy(() => import('./pages/PendingPayment'));
 const OrderTrack = lazy(() => import('./pages/OrderTrack'));
+const ConfirmDelivery = lazy(() => import('./pages/ConfirmDelivery'));
 
 const queryClient = new QueryClient();
 
@@ -84,6 +85,8 @@ const App = () => (
                         <Route path="/thank-you/:orderId" element={<ThankYou />} />
                         <Route path="/gracias" element={<ThankYou />} />
                         <Route path="/gracias/:orderId" element={<ThankYou />} />
+                        <Route path="/order/confirm" element={<ConfirmDelivery />} />
+                        <Route path="/pedido/confirmar" element={<ConfirmDelivery />} />
                         <Route path="/my-orders" element={<MyOrders />} />
                         <Route path="/orders/track" element={<OrderTrack />} />
                         <Route path="/orders/track/:token" element={<OrderTrack />} />

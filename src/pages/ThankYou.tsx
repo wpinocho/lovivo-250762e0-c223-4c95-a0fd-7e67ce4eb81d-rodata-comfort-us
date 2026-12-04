@@ -10,6 +10,10 @@ import { useToast } from '@/hooks/use-toast'
 import { EcommerceTemplate } from '@/templates/EcommerceTemplate'
 import { trackPurchase, tracking } from '@/lib/tracking-utils'
 import { useCart } from '@/contexts/CartContext'
+import { STORE_ID } from '@/lib/config'
+import { ConfirmDeliveryCard } from '@/components/ConfirmDeliveryCard'
+import { isFakeOrMissingPhone } from '@/lib/phoneQuality'
+import type { ContactOrder } from '@/lib/order-contact'
 
 interface OrderDetails {
   id: string
@@ -21,6 +25,24 @@ interface OrderDetails {
   billing_address?: any
   order_items: any[]
   created_at: string
+  checkout_token?: string
+  contact_phone?: string
+  contact_confirmed_at?: string | null
+}
+
+const phoneOf = (o: OrderDetails | null) => o?.contact_phone || o?.shipping_address?.phone || ''
+
+/** Some payment paths save the order without its checkout_token; recover it
+ *  from the checkout snapshot only when that snapshot is for this same order. */
+const withCheckoutToken = (o: OrderDetails): OrderDetails => {
+  if (o.checkout_token) return o
+  try {
+    const snap = JSON.parse(localStorage.getItem(`checkout:${STORE_ID}`) || 'null')
+    const token = snap?.checkout_token || snap?.order?.checkout_token
+    const snapOrderId = snap?.order_id || snap?.order?.id
+    if (token && snapOrderId && snapOrderId === o.id) return { ...o, checkout_token: token }
+  } catch {}
+  return o
 }
 
 const ThankYou = () => {
@@ -28,7 +50,30 @@ const ThankYou = () => {
   const [searchParams] = useSearchParams()
   const [order, setOrder] = useState<OrderDetails | null>(null)
   const [loading, setLoading] = useState(true)
+  // Decided once on load so the card doesn't jump sections after the phone is saved.
+  const [phoneMissingAtLoad, setPhoneMissingAtLoad] = useState(false)
   const { clearCart } = useCart()
+
+  // Per-order copy so a reload of /gracias/:orderId still shows the order
+  // (the one-shot `completed_order` key is removed on first read).
+  const persist = (o: OrderDetails) => {
+    if (!orderId) return
+    try { localStorage.setItem(`completed_order_${orderId}`, JSON.stringify(o)) } catch {}
+  }
+
+  const handleContactSaved = (saved: ContactOrder) => {
+    setOrder(prev => {
+      if (!prev) return prev
+      const next: OrderDetails = {
+        ...prev,
+        contact_phone: saved.contact_phone ?? prev.contact_phone,
+        shipping_address: saved.shipping_address ?? prev.shipping_address,
+        contact_confirmed_at: saved.contact_confirmed_at ?? prev.contact_confirmed_at,
+      }
+      persist(next)
+      return next
+    })
+  }
 
   useEffect(() => {
     if (!orderId) {
@@ -38,13 +83,15 @@ const ThankYou = () => {
 
     const loadOrder = () => {
       try {
-        // Try to get order from localStorage (saved from successful payment)
+        // Fresh order from a successful payment, else this order's saved copy.
         const completedOrderJson = localStorage.getItem('completed_order')
-        if (completedOrderJson) {
-          const completedOrder = JSON.parse(completedOrderJson)
-          setOrder(completedOrder)
-          // Clean up localStorage
-          localStorage.removeItem('completed_order')
+        const raw = completedOrderJson || localStorage.getItem(`completed_order_${orderId}`)
+        if (raw) {
+          const loaded = withCheckoutToken(JSON.parse(raw))
+          setOrder(loaded)
+          setPhoneMissingAtLoad(isFakeOrMissingPhone(phoneOf(loaded)))
+          persist(loaded)
+          if (completedOrderJson) localStorage.removeItem('completed_order')
         } else {
           setOrder(null)
         }
@@ -153,6 +200,18 @@ const ThankYou = () => {
     )
   }
 
+  const confirmCard = order.checkout_token ? (
+    <ConfirmDeliveryCard
+      key={order.checkout_token}
+      checkoutToken={order.checkout_token}
+      shippingAddress={order.shipping_address}
+      phone={phoneOf(order)}
+      contactConfirmedAt={order.contact_confirmed_at}
+      source="thank_you"
+      onSaved={handleContactSaved}
+    />
+  ) : null
+
   return (
     <EcommerceTemplate pageTitle="Order Confirmation" showCart={true}>
       <div className="container mx-auto px-4 py-8 max-w-4xl">
@@ -171,6 +230,10 @@ const ThankYou = () => {
             Order #{order.order_number}
           </Badge>
         </div>
+
+        {confirmCard && phoneMissingAtLoad && (
+          <div className="mb-6">{confirmCard}</div>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Order Information */}
@@ -237,7 +300,9 @@ const ThankYou = () => {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {order.shipping_address && (order.shipping_address.line1 || order.shipping_address.address1) ? (
+              {confirmCard && !phoneMissingAtLoad ? (
+                confirmCard
+              ) : confirmCard && phoneMissingAtLoad ? null : order.shipping_address && (order.shipping_address.line1 || order.shipping_address.address1) ? (
                 <div>
                   <h4 className="font-medium mb-2">Shipping Address:</h4>
                   <div className="text-sm text-muted-foreground space-y-1">
@@ -248,7 +313,7 @@ const ThankYou = () => {
                     )}
                     <p>{order.shipping_address.city}, {order.shipping_address.state || order.shipping_address.province}</p>
                     <p>{order.shipping_address.postal_code || order.shipping_address.zip} {order.shipping_address.country}</p>
-                    {order.shipping_address.phone && <p>Tel: {order.shipping_address.phone}</p>}
+                    {order.shipping_address.phone && <p>Phone: {order.shipping_address.phone}</p>}
                   </div>
                 </div>
               ) : (
